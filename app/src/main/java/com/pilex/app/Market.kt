@@ -1,6 +1,7 @@
 package com.pilex.app
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.*
 import android.view.View
 import org.json.JSONObject
@@ -72,8 +73,21 @@ class Chart(context: Context, private val data: FloatArray, color: Int) : View(c
         strokeWidth = 4f
     }
 
+    init {
+        setOnClickListener {
+            val code = Market.coins.find { it.spark === data }?.code ?: "btc"
+            context.startActivity(Intent(context, ChartActivity::class.java).putExtra("code", code))
+        }
+    }
+
     override fun onDraw(c: Canvas) {
-        if (data.size < 2) return
+        if (data.size < 2) {
+            paint.style = Paint.Style.FILL
+            paint.textSize = 28f
+            c.drawText("نمودار ›", 4f, height / 2f, paint)
+            return
+        }
+        paint.style = Paint.Style.STROKE
         val min = data.minOf { it }
         val range = (data.maxOf { it } - min).coerceAtLeast(0.0001f)
         val p = Path()
