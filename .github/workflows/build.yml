@@ -14,16 +14,21 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Signing key
+      - name: Unzip and signing key
         run: |
+          git config user.name ci
+          git config user.email ci@pilex
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              unzip -o "$z" -x '.github/*'
+              rm "$z"
+            fi
+          done
           if [ ! -f app/pilex.keystore ]; then
             keytool -genkeypair -keystore app/pilex.keystore -storepass android -keypass android -alias pilex -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=pilex"
-            git config user.name ci
-            git config user.email ci@pilex
-            git add app/pilex.keystore
-            git commit -m "add signing key"
-            git push
           fi
+          git add -A
+          git diff --cached --quiet || (git commit -m "apply update" && git push)
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
