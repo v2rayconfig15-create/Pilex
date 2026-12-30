@@ -5,9 +5,14 @@ import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     private var dark = true
@@ -17,15 +22,17 @@ class MainActivity : Activity() {
     private var muted = 0
     private var gold = 0
     private var tab = 0
+    private var filter = 0
+    private var query = ""
+    private var loading = false
+    private var failed = false
+    private var list: LinearLayout? = null
+    private var status: TextView? = null
     private lateinit var body: LinearLayout
     private lateinit var nav: LinearLayout
     private val titles = listOf("خانه", "بازار", "نمودار", "سیگنال", "تنظیمات")
-    private val coins = listOf(
-        Triple("بیت‌کوین", "۶٬۲۵۰", "+۲٫۴٪"),
-        Triple("اتریوم", "۲۱۰", "-۱٫۱٪"),
-        Triple("تتر", "۱۰۰", "+۰٫۳٪"),
-        Triple("طلای ۱۸", "۸٬۴۰۰", "-۰٫۵٪")
-    )
+    private val green = Color.parseColor("#22C55E")
+    private val red = Color.parseColor("#EF4444")
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -39,7 +46,6 @@ class MainActivity : Activity() {
         window.navigationBarColor = if (dark) surface else Color.BLACK
         if (!dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
-
         val root = column()
         root.setBackgroundColor(bg)
         body = column()
@@ -52,6 +58,7 @@ class MainActivity : Activity() {
         root.addView(nav)
         setContentView(root)
         show(state?.getInt("tab") ?: 0)
+        load()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -59,42 +66,155 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(out)
     }
 
+    private fun load() {
+        if (loading) return
+        loading = true
+        failed = false
+        refresh()
+        Thread {
+            try {
+                val coins = Market.prices()
+                val time = SimpleDateFormat("HH:mm:ss", Locale("fa")).format(Date())
+                runOnUiThread { Market.coins = coins; Market.updated = time; refresh() }
+                Market.details(coins)
+            } catch (e: Exception) {
+                failed = true
+            }
+            runOnUiThread { loading = false; refresh() }
+        }.start()
+    }
+
+    private fun statusText(): String {
+        val last = if (Market.updated.isEmpty()) "" else "آخرین به‌روزرسانی: ${Market.updated}"
+        return when {
+            failed -> "API نوبیتکس در دسترس نیست. $last"
+            loading -> "در حال دریافت… $last"
+            else -> last
+        }
+    }
+
+    private fun refresh() {
+        if (tab == 1 && list != null) {
+            status?.text = statusText()
+            fill()
+        } else build()
+    }
+
     private fun show(i: Int) {
         tab = i
-        body.removeAllViews()
-        body.addView(label(if (i == 0) "pilex" else titles[i], 26f, gold, true))
-        body.addView(label("داده‌ها نمونه و غیرواقعی‌اند", 12f, muted))
-        when (i) {
-            0 -> { hero(); tiles(); prices() }
-            1 -> prices()
-            2 -> hero()
-            3 -> {
-                signal("بیت‌کوین", "خرید (نمونه)", "#22C55E")
-                signal("اتریوم", "فروش (نمونه)", "#EF4444")
-            }
-            else -> {
-                val c = card()
-                c.addView(label(if (dark) "رفتن به تم روشن" else "رفتن به تم تاریک", 16f))
-                press(c) {
-                    getSharedPreferences("pilex", MODE_PRIVATE).edit().putBoolean("dark", !dark).apply()
-                    recreate()
-                }
-                body.addView(c)
-            }
-        }
+        build()
         body.alpha = 0f
-        body.translationY = dp(16).toFloat()
-        body.animate().alpha(1f).translationY(0f).setDuration(250).start()
+        body.animate().alpha(1f).setDuration(250).start()
         drawNav()
     }
 
-    private fun hero() {
+    private fun build() {
+        list = null
+        body.removeAllViews()
+        body.addView(label(if (tab == 0) "pilex" else titles[tab], 26f, gold, true))
+        status = label(statusText(), 12f, if (failed) red else muted)
+        body.addView(status)
+        when (tab) {
+            0 -> { button("به‌روزرسانی") { load() }; hero(); tiles(); movers() }
+            1 -> market()
+            2 -> hero()
+            3 -> body.addView(label("سیگنال هنوز آماده نیست.", 16f))
+            else -> button(if (dark) "رفتن به تم روشن" else "رفتن به تم تاریک") {
+                getSharedPreferences("pilex", MODE_PRIVATE).edit().putBoolean("dark", !dark).apply()
+                recreate()
+            }
+        }
+    }
+
+    private fun button(text: String, action: () -> Unit) {
         val c = card()
-        c.addView(label("بیت‌کوین (میلیون تومان)", 14f, muted))
-        c.addView(label("۶٬۲۵۰", 34f, fg, true))
-        c.addView(label("\u200E+۲٫۴٪", 16f, Color.parseColor("#22C55E")))
-        c.addView(Chart(this, gold), LinearLayout.LayoutParams(-1, dp(140)))
+        c.addView(label(text, 15f, gold, true))
+        press(c, action)
         body.addView(c)
+    }
+
+    private fun market() {
+        val search = EditText(this)
+        search.hint = "جست‌وجوی ارز"
+        search.setText(query)
+        search.setTextColor(fg)
+        search.setHintTextColor(muted)
+        search.setSingleLine()
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { query = s.toString().trim(); fill() }
+        })
+        body.addView(search)
+        val r = row()
+        listOf("همه", "صعودی", "نزولی").forEachIndexed { i, t ->
+            val l = label(t, 14f, if (i == filter) gold else muted, true)
+            l.setPadding(dp(12), dp(8), dp(12), dp(8))
+            press(l) { filter = i; build() }
+            r.addView(l)
+        }
+        body.addView(r)
+        button("به‌روزرسانی") { load() }
+        list = column()
+        body.addView(list)
+        fill()
+    }
+
+    private fun fill() {
+        val box = list ?: return
+        box.removeAllViews()
+        Market.coins.filter {
+            (query.isEmpty() || it.name.contains(query) || it.code.contains(query, true)) &&
+                (filter == 0 || (filter == 1 && (it.change ?: 0.0) > 0) || (filter == 2 && (it.change ?: 0.0) < 0))
+        }.forEach { box.addView(coinCard(it)) }
+    }
+
+    private fun num(v: Double?): String {
+        if (v == null) return "در دسترس نیست"
+        val f = Locale("fa")
+        return when {
+            v >= 1e9 -> String.format(f, "%,.1f میلیارد", v / 1e9)
+            v >= 1e6 -> String.format(f, "%,.1f میلیون", v / 1e6)
+            else -> String.format(f, "%,.0f", v)
+        }
+    }
+
+    private fun percent(v: Double?) =
+        if (v == null) "—" else "\u200E" + String.format(Locale("fa"), "%+.2f٪", v)
+
+    private fun tint(v: Double?) = if (v == null || v == 0.0) muted else if (v > 0) green else red
+
+    private fun coinCard(x: Coin): LinearLayout {
+        val c = card()
+        val r = row()
+        r.addView(label(x.name, 16f, fg, true), LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(Chart(this, x.spark, tint(x.change)), LinearLayout.LayoutParams(dp(70), dp(28)))
+        val ch = label(percent(x.change), 14f, tint(x.change))
+        ch.setPadding(dp(12), 0, 0, 0)
+        r.addView(ch)
+        c.addView(r)
+        c.addView(label("${num(x.price)} تومان", 17f))
+        c.addView(label("حجم ۲۴س (نوبیتکس): ${num(x.volume)} تومان", 12f, muted))
+        c.addView(label("ارزش بازار (دلار): ${num(x.cap)}", 12f, muted))
+        return c
+    }
+
+    private fun hero() {
+        val x = Market.coins.firstOrNull() ?: return
+        val c = card()
+        c.addView(label("${x.name} (تومان)", 14f, muted))
+        c.addView(label(num(x.price), 30f, fg, true))
+        c.addView(label(percent(x.change), 16f, tint(x.change)))
+        c.addView(Chart(this, x.spark, gold), LinearLayout.LayoutParams(-1, dp(140)))
+        body.addView(c)
+    }
+
+    private fun movers() {
+        val sorted = Market.coins.filter { it.change != null }.sortedByDescending { it.change }
+        body.addView(label("صعودی‌ها", 18f, green, true))
+        sorted.filter { it.change!! > 0 }.take(3).forEach { body.addView(coinCard(it)) }
+        body.addView(label("نزولی‌ها", 18f, red, true))
+        sorted.filter { it.change!! < 0 }.takeLast(3).reversed().forEach { body.addView(coinCard(it)) }
     }
 
     private fun tiles() {
@@ -106,32 +226,10 @@ class MainActivity : Activity() {
             c.addView(label(titles[i], 13f))
             press(c) { show(i) }
             val p = LinearLayout.LayoutParams(0, -2, 1f)
-            p.setMargins(dp(4), dp(12), dp(4), 0)
+            p.setMargins(dp(4), dp(12), dp(4), dp(12))
             r.addView(c, p)
         }
         body.addView(r)
-    }
-
-    private fun prices() {
-        for ((name, price, change) in coins) {
-            val c = card()
-            val r = row()
-            r.addView(label(name, 16f, fg, true), LinearLayout.LayoutParams(0, -2, 1f))
-            r.addView(label(price, 16f))
-            val color = Color.parseColor(if (change.startsWith("+")) "#22C55E" else "#EF4444")
-            val ch = label("\u200E$change", 14f, color)
-            ch.setPadding(dp(12), 0, 0, 0)
-            r.addView(ch)
-            c.addView(r)
-            body.addView(c)
-        }
-    }
-
-    private fun signal(name: String, text: String, color: String) {
-        val c = card()
-        c.addView(label(name, 16f, fg, true))
-        c.addView(label(text, 15f, Color.parseColor(color)))
-        body.addView(c)
     }
 
     private fun drawNav() {
@@ -210,25 +308,6 @@ class Icon(context: Context, private val type: Int, color: Int) : View(context) 
                 p.addCircle(9f, 7f, 3f, Path.Direction.CW)
                 p.addCircle(15f, 17f, 3f, Path.Direction.CW)
             }
-        }
-        c.drawPath(p, paint)
-    }
-}
-
-class Chart(context: Context, color: Int) : View(context) {
-    private val data = floatArrayOf(3f, 4f, 3.5f, 5f, 4.6f, 6f, 5.5f, 7f, 6.8f, 8f)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color
-        style = Paint.Style.STROKE
-        strokeWidth = 6f
-    }
-
-    override fun onDraw(c: Canvas) {
-        val p = Path()
-        data.forEachIndexed { i, v ->
-            val x = i * width / (data.size - 1f)
-            val y = height - (v - 2f) / 7f * height
-            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
         }
         c.drawPath(p, paint)
     }
