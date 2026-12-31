@@ -1,25 +1,22 @@
 <resources>
-    <style name="Pilex" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#E8B84B</item>
-        <item name="android:windowBackground">@drawable/screen</item>
-        <item name="android:statusBarColor">#070B17</item>
-        <item name="android:navigationBarColor">#070B17</item>
-        <item name="android:buttonStyle">@style/PilexButton</item>
-        <item name="android:editTextStyle">@style/PilexInput</item>
-    </style>
-    <style name="PilexButton" parent="@android:style/Widget.Material.Button">
-        <item name="android:background">@drawable/btn</item>
-        <item name="android:textColor">#F3D58A</item>
-        <item name="android:layout_margin">4dp</item>
-    </style>
-    <style name="PilexInput" parent="@android:style/Widget.Material.EditText">
-        <item name="android:background">@drawable/field</item>
-        <item name="android:padding">14dp</item>
-    </style>
-    <style name="Light" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#111111</item>
+    <style name="Pilex" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#F0B90B</item>
+        <item name="android:windowBackground">@android:color/white</item>
         <item name="android:statusBarColor">#FFFFFF</item>
         <item name="android:navigationBarColor">#000000</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:buttonStyle">@style/PilexButton</item>
+        <item name="android:editTextStyle">@style/PilexInput</item>
     </style>
+    <style name="PilexButton" parent="@android:style/Widget.Material.Light.Button">
+        <item name="android:background">@drawable/btn</item>
+        <item name="android:textColor">#1E2329</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:layout_margin">4dp</item>
+    </style>
+    <style name="PilexInput" parent="@android:style/Widget.Material.Light.EditText">
+        <item name="android:background">@drawable/field</item>
+        <item name="android:padding">14dp</item>
+    </style>
+    <style name="Light" parent="Pilex" />
 </resources>

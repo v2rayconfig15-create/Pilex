@@ -95,7 +95,7 @@ class ExchangeActivity : Activity() {
     private lateinit var nav: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
-        override fun run() { load(); handler.postDelayed(this, 20000) }
+        override fun run() { load(); handler.postDelayed(this, 5000) }
     }
     private val prefs by lazy { getSharedPreferences("pilex", MODE_PRIVATE) }
     private fun lang() = prefs.getInt("lang", 0)
@@ -106,7 +106,16 @@ class ExchangeActivity : Activity() {
         build()
     }
 
-    override fun onResume() { super.onResume(); handler.post(tick) }
+    private var shownLang = -1
+    private var busy = false
+    private var time = ""
+
+    override fun onResume() {
+        super.onResume()
+        if (shownLang >= 0 && shownLang != lang()) build()
+        shownLang = lang()
+        handler.post(tick)
+    }
     override fun onPause() { super.onPause(); handler.removeCallbacks(tick) }
 
     private fun build() {
@@ -180,7 +189,7 @@ class ExchangeActivity : Activity() {
                 panel = current
                 box.addView(current)
             }
-            current.update(prices(), asks, bids)
+            current.update(prices(), asks, bids, rows.find { it.code == coin }?.change, time)
             return
         }
         box.removeAllViews()
@@ -193,6 +202,10 @@ class ExchangeActivity : Activity() {
     }
 
     private fun header() {
+        box.addView(text(t("total") + " (" + t("demo") + ")", 13f, grey), margin(16))
+        val total = Demo.total(this, prices())
+        box.addView(text(if (rows.isEmpty()) "—" else String.format(Locale.US, "%,.2f USDT", total), 30f, ink, true))
+        box.addView(text("⟳ $time", 12f, grey))
         val quick = LinearLayout(this)
         fun action(icon: Int, key: String, run: () -> Unit) {
             val c = column()
@@ -209,7 +222,7 @@ class ExchangeActivity : Activity() {
         action(0, "iran") { go(IranActivity::class.java) }
         action(2, "chart") { startActivity(Intent(this, ChartActivity::class.java).putExtra("code", coin)) }
         action(3, "signal") { go(SignalActivity::class.java) }
-        action(4, "tools") { go(ToolsActivity::class.java) }
+        action(4, "tools") { go(MenuActivity::class.java) }
         box.addView(quick, margin(16))
         val cards = LinearLayout(this)
         val left = card()
@@ -280,27 +293,19 @@ class ExchangeActivity : Activity() {
         AlertDialog.Builder(this).setItems(codes.map { it.uppercase() }.toTypedArray()) { _, i -> coin = codes[i]; asks = listOf(); bids = listOf(); fill(); load() }.show()
     }
 
-    private fun menu() {
-        val pages = listOf(t("iran") to IranActivity::class.java, t("signal") to SignalActivity::class.java,
-            t("tools") to ToolsActivity::class.java, t("dash") to HubActivity::class.java)
-        AlertDialog.Builder(this).setTitle("pilex • " + t("demo"))
-            .setItems((pages.map { it.first } + t("lang")).toTypedArray()) { _, i ->
-                if (i < pages.size) go(pages[i].second) else AlertDialog.Builder(this)
-                    .setItems(arrayOf("فارسی", "English", "العربية", "Türkçe")) { _, l ->
-                        prefs.edit().putInt("lang", l).apply()
-                        build()
-                    }.show()
-            }.show()
-    }
+    private fun menu() = go(MenuActivity::class.java)
 
     private fun get(url: String): String {
         val c = URL(url).openConnection()
+        c.useCaches = false
         c.connectTimeout = 8000
         c.readTimeout = 8000
         return c.getInputStream().bufferedReader().readText()
     }
 
     private fun load() {
+        if (busy) return
+        busy = true
         val wanted = coin
         val onBook = tab == 2 || tab == 3
         Thread {
@@ -312,7 +317,7 @@ class ExchangeActivity : Activity() {
                     Row(code, price, o.optString("dayChange").toDoubleOrNull() ?: 0.0, o.optString("volumeDst").toDoubleOrNull() ?: 0.0)
                 }
             }.getOrNull()
-            runOnUiThread { failed = fresh.isNullOrEmpty(); if (!fresh.isNullOrEmpty()) { rows = fresh; Orders.process(this, prices()) }; fill() }
+            runOnUiThread { failed = fresh.isNullOrEmpty(); if (!fresh.isNullOrEmpty()) { rows = fresh; time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date()); Orders.process(this, prices()) }; fill() }
             if (onBook) runCatching {
                 val j = JSONObject(get("https://apiv2.nobitex.ir/v3/orderbook/${wanted.uppercase()}USDT"))
                 fun side(a: JSONArray) = List(a.length()) { a.getJSONArray(it).getString(0).toDouble() to a.getJSONArray(it).getString(1).toDouble() }
@@ -330,6 +335,7 @@ class ExchangeActivity : Activity() {
                 dominance = JSONArray(get("https://api.coinlore.net/api/global/")).getJSONObject(0).getString("btc_d") + "%"
                 runOnUiThread { if (tab == 0) fill() }
             }
+            runOnUiThread { busy = false }
         }.start()
     }
 

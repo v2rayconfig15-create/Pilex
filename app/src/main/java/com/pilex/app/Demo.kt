@@ -94,14 +94,20 @@ object Demo {
         }.setNegativeButton("✗", null).show()
     }
 
+    fun total(a: Activity, prices: Map<String, Double>): Double {
+        val acc = account(a)
+        val positions = Store.list(a, "positions").sumOf { p -> p.getDouble("margin") + (prices[p.getString("code")]?.let { pnl(p, it) } ?: 0.0) }
+        val orders = Store.list(a, "orders").sumOf { o ->
+            if (Orders.refundKey(o) == "usdt") o.getDouble("reserved") else o.getDouble("reserved") * (prices[o.getString("code")] ?: 0.0)
+        }
+        return acc.getDouble("usdt") + positions + orders + prices.keys.sumOf { acc.optDouble(it, 0.0) * prices.getValue(it) }
+    }
+
     fun assets(a: Activity, box: LinearLayout, prices: Map<String, Double>, t: (String) -> String, refresh: () -> Unit) {
         val acc = account(a)
         val holdings = prices.keys.filter { acc.optDouble(it, 0.0) > 1e-10 }
         val open = Store.list(a, "positions").sumOf { p -> p.getDouble("margin") + (prices[p.getString("code")]?.let { pnl(p, it) } ?: 0.0) }
-        val reserved = Store.list(a, "orders").sumOf { o ->
-            if (Orders.refundKey(o) == "usdt") o.getDouble("reserved") else o.getDouble("reserved") * (prices[o.getString("code")] ?: 0.0)
-        }
-        val total = acc.getDouble("usdt") + open + reserved + holdings.sumOf { acc.getDouble(it) * prices.getValue(it) }
+        val total = total(a, prices)
         label(a, box, "${t("total")} (${t("demo")})", 13f, Color.GRAY)
         label(a, box, "${money(total)} USDT", 34f)
         label(a, box, "PNL ${money(total - 10000 - acc.optDouble("added", 0.0))}", 15f)

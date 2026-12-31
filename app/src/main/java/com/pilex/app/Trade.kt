@@ -80,6 +80,7 @@ class TradePanel(
     private var limit = false
     private var lev = 5
     private var price: Double? = null
+    private var tabOrders = !futures
     private val green = Color.parseColor("#0BA868")
     private val red = Color.parseColor("#F6465D")
     private val ink = Color.parseColor("#111111")
@@ -101,7 +102,7 @@ class TradePanel(
         addView(button(t("chart"), ink) { a.startActivity(Intent(a, ChartActivity::class.java).putExtra("code", code)) })
         val columns = LinearLayout(a)
         val form = column()
-        toggle(form, listOf(t(if (futures) "long" else "buy"), t(if (futures) "short" else "sell"))) { side = if (it == 0) 1 else -1; refreshForm() }
+        if (!futures) toggle(form, listOf(t("buy"), t("sell"))) { side = if (it == 0) 1 else -1; refreshForm() }
         toggle(form, listOf(t("market"), t("limit"))) { limit = it == 1; refreshForm() }
         if (futures) toggle(form, listOf("1x", "3x", "5x", "10x", "20x"), 2) { lev = intArrayOf(1, 3, 5, 10, 20)[it]; refreshForm() }
         form.addView(limitPrice)
@@ -118,9 +119,23 @@ class TradePanel(
             percents.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
         }
         form.addView(percents)
+        form.addView(SeekBar(a).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) {
+                    if (user) amount.setText(plain(balance() / (if (futures) 1 + lev * FEE else 1.0) * p / 100))
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        })
         form.addView(available)
         if (futures) { form.addView(tp); form.addView(sl) }
         form.addView(action)
+        if (futures) {
+            action.visibility = View.GONE
+            form.addView(button(t("long"), green) { side = 1; place() })
+            form.addView(button(t("short"), red) { side = -1; place() })
+        }
         columns.addView(form, LinearLayout.LayoutParams(0, -2, 1.35f))
         columns.addView(book, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 20 })
         addView(columns)
@@ -164,12 +179,17 @@ class TradePanel(
         changed()
     }
 
-    fun update(prices: Map<String, Double>, asks: List<Pair<Double, Double>>, bids: List<Pair<Double, Double>>) {
+    fun update(prices: Map<String, Double>, asks: List<Pair<Double, Double>>, bids: List<Pair<Double, Double>>, change: Double?, time: String) {
         price = prices[code]
         refreshForm()
         book.removeAllViews()
+        val biggest = (asks + bids).maxOfOrNull { it.second } ?: 1.0
+        book.addView(text("⟳ $time", 11f, Color.GRAY))
         fun line(p: Pair<Double, Double>, color: Int) {
             val r = LinearLayout(a)
+            val depth = android.graphics.drawable.ClipDrawable(android.graphics.drawable.ColorDrawable((color and 0x00FFFFFF) or 0x22000000), Gravity.RIGHT, android.graphics.drawable.ClipDrawable.HORIZONTAL)
+            depth.level = (p.second / biggest * 10000).toInt()
+            r.background = depth
             val v = text(plain(p.first), 12f, color)
             v.setOnClickListener { limitPrice.setText(plain(p.first)) }
             r.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
@@ -177,11 +197,13 @@ class TradePanel(
             book.addView(r)
         }
         asks.reversed().forEach { line(it, red) }
-        book.addView(text(price?.let { plain(it) } ?: "—", 18f, ink, true))
+        book.addView(text(price?.let { plain(it) } ?: "—", 20f, if ((change ?: 0.0) >= 0) green else red, true))
+        change?.let { book.addView(text(String.format(Locale.US, "%+.2f%%", it), 12f, if (it >= 0) green else red)) }
         bids.forEach { line(it, green) }
         lists.removeAllViews()
-        lists.addView(text(t("orders"), 17f, ink, true))
-        for (o in Store.list(a, "orders")) {
+        if (futures) toggle(lists, listOf(t("positions"), t("orders")), if (tabOrders) 1 else 0) { tabOrders = it == 1; changed() }
+        else lists.addView(text(t("orders"), 17f, ink, true))
+        if (tabOrders) for (o in Store.list(a, "orders")) {
             val name = "${o.getString("code").uppercase()} ${if (o.getInt("side") > 0) "▲" else "▼"} ${plain(o.getDouble("amount"))} @ ${plain(o.getDouble("limit"))}"
             lists.addView(text(name, 13f, ink))
             lists.addView(button(t("cancel"), Color.GRAY) {
@@ -191,8 +213,7 @@ class TradePanel(
                 changed()
             })
         }
-        if (!futures) return
-        lists.addView(text(t("positions"), 17f, ink, true))
+        if (!futures || tabOrders) return
         for (p in Store.list(a, "positions")) {
             val now = prices[p.getString("code")]
             val gain = now?.let { Demo.pnl(p, it) }
