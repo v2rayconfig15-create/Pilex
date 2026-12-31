@@ -5,18 +5,17 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="pilex" android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".IranActivity" android:exported="true">
+        <activity android:name=".HubActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ToolsActivity" android:label="ابزار pilex"
-            android:taskAffinity="com.pilex.tools" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+        <activity android:name=".SignalActivity" />
+        <activity android:name=".IranActivity" android:exported="true">
+        </activity>
+        <activity android:name=".ToolsActivity" 
+            android:exported="true">
         </activity>
         <activity android:name=".MainActivity" />
         <activity android:name=".ChartActivity" />
