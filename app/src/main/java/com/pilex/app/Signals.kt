@@ -109,29 +109,6 @@ object Engine {
     }
 }
 
-class HubActivity : Activity() {
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        box.setPadding(48, 96, 48, 48)
-        listOf(
-            "بازار ایران" to IranActivity::class.java,
-            "بازار رمزارز و نمودار" to MainActivity::class.java,
-            "تحلیل و سیگنال" to SignalActivity::class.java,
-            "ابزار معامله‌گری" to ToolsActivity::class.java
-        ).forEach { (name, target) ->
-            val b = Button(this)
-            b.text = name
-            b.textSize = 18f
-            b.setOnClickListener { startActivity(Intent(this, target)) }
-            box.addView(b, LinearLayout.LayoutParams(-1, 200))
-        }
-        setContentView(box)
-    }
-}
-
 class SignalActivity : Activity() {
     private lateinit var out: LinearLayout
     private var busy = false

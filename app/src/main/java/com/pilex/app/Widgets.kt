@@ -18,7 +18,7 @@ abstract class PriceWidget(private val kind: Int) : AppWidgetProvider() {
         val pending = goAsync()
         Thread {
             try {
-                val text = content()
+                val text = content(context)
                 for (id in ids) {
                     val v = RemoteViews(context.packageName, R.layout.widget)
                     v.setTextViewText(R.id.text, text)
@@ -40,13 +40,13 @@ abstract class PriceWidget(private val kind: Int) : AppWidgetProvider() {
 
     private fun money(v: Double?) = if (v == null) "—" else String.format(Locale("fa"), "%,.0f", v)
 
-    private fun content(): String {
+    private fun content(context: Context): String {
+        val all = listOf("btc" to "بیت‌کوین", "eth" to "اتریوم", "usdt" to "تتر", "gold" to "طلای ۱۸")
+        val chosen = context.getSharedPreferences("pilex", Context.MODE_PRIVATE).getStringSet("widget", null)
+        val show = all.filter { chosen == null || it.first in chosen }.take(listOf(1, 2, 4)[kind])
         val q = runCatching { Store.quotes(listOf("btc", "eth", "usdt")) }.getOrNull()
-        val lines = mutableListOf("بیت‌کوین: ${money(q?.get("btc")?.first)}")
-        if (kind >= 1) lines.add("تتر: ${money(q?.get("usdt")?.first)}")
-        if (kind == 2) {
-            lines.add("اتریوم: ${money(q?.get("eth")?.first)}")
-            val gold = runCatching {
+        val lines = show.map { (code, name) ->
+            val v = if (code != "gold") q?.get(code)?.first else runCatching {
                 val c = URL("https://iran-market.github.io/data/popular.json").openConnection()
                 c.connectTimeout = 4000
                 c.readTimeout = 4000
@@ -54,10 +54,9 @@ abstract class PriceWidget(private val kind: Int) : AppWidgetProvider() {
                 (0 until a.length()).map { a.getJSONObject(it) }
                     .first { it.getString("symbol") == "GOLD_18K_IRR" }.getDouble("price")
             }.getOrNull()
-            lines.add("طلای ۱۸: ${money(gold)}")
+            "$name: ${money(v)}"
         }
-        lines.add("تومان • ${SimpleDateFormat("HH:mm", Locale.US).format(Date())} ⟳")
-        return lines.joinToString("\n")
+        return (lines + "تومان • ${SimpleDateFormat("HH:mm", Locale.US).format(Date())} ⟳").joinToString("\n")
     }
 }
 
