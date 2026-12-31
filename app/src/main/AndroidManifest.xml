@@ -5,12 +5,13 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="pilex" android:supportsRtl="true"
         android:theme="@style/Pilex">
-        <activity android:name=".HubActivity" android:exported="true">
+        <activity android:name=".ExchangeActivity" android:exported="true" android:theme="@style/Light">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".HubActivity" />
         <activity android:name=".SignalActivity" />
         <activity android:name=".IranActivity" android:exported="true">
         </activity>

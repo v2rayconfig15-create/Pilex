@@ -1,0 +1,345 @@
+package com.pilex.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URL
+import java.util.Locale
+
+class Row(val code: String, val price: Double, val change: Double, val volume: Double)
+
+private val words = mapOf(
+    "home" to "خانه|Home|الرئيسية|Ana Sayfa", "markets" to "بازار|Markets|الأسواق|Piyasalar",
+    "book" to "دفتر سفارش|Order book|دفتر الأوامر|Emir defteri", "signal" to "سیگنال|Signals|الإشارات|Sinyaller",
+    "more" to "بیشتر|More|المزيد|Daha", "search" to "جست‌وجو|Search|بحث|Ara",
+    "iran" to "بازار ایران|Iran market|سوق إيران|İran piyasası", "tools" to "ابزارها|Tools|أدوات|Araçlar",
+    "chart" to "نمودار|Chart|الرسم|Grafik", "mood" to "احساس بازار|Sentiment|مزاج السوق|Piyasa hissi",
+    "dom" to "سلطه بیت‌کوین|BTC dominance|هيمنة بيتكوين|BTC hakimiyeti", "hot" to "داغ|Trending|الرائج|Trend",
+    "gain" to "صعودی|Gainers|الرابحون|Yükselen", "lose" to "نزولی|Losers|الخاسرون|Düşen",
+    "fav" to "علاقه‌مندی|Favorites|المفضلة|Favoriler", "price" to "آخرین قیمت|Last price|السعر|Son fiyat",
+    "lang" to "زبان|Language|اللغة|Dil", "dash" to "داشبورد و ویجت|Dashboard & widgets|اللوحة والأدوات|Panel ve widget",
+    "error" to "داده در دسترس نیست|Data unavailable|البيانات غير متوفرة|Veri yok",
+    "view" to "فقط نمایش؛ معامله انجام نمی‌شود|View only, no trading|للعرض فقط|Sadece görüntüleme",
+    "hold" to "نگه‌داشتن: افزودن به علاقه‌مندی|Long press to favorite|اضغط مطولاً للتفضيل|Favori için basılı tut"
+)
+
+class Gauge(context: Context, private val value: Int) : View(context) {
+    override fun onDraw(c: Canvas) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = height * 0.1f
+        p.strokeCap = Paint.Cap.ROUND
+        val r = minOf(width / 2f, height.toFloat()) * 0.82f
+        val cx = width / 2f
+        val cy = height * 0.92f
+        val oval = RectF(cx - r, cy - r, cx + r, cy + r)
+        listOf("#F6465D", "#E8751A", "#F5B700", "#3CBF8A", "#0BA868").forEachIndexed { i, col ->
+            p.color = Color.parseColor(col)
+            c.drawArc(oval, 183f + i * 36, 30f, false, p)
+        }
+        if (value < 0) return
+        val a = Math.toRadians(180 + value * 1.8)
+        p.style = Paint.Style.FILL
+        p.color = Color.BLACK
+        c.drawCircle(cx + r * Math.cos(a).toFloat(), cy + r * Math.sin(a).toFloat(), height * 0.09f, p)
+        p.textAlign = Paint.Align.CENTER
+        p.textSize = height * 0.28f
+        c.drawText(value.toString(), cx, cy - height * 0.08f, p)
+    }
+}
+
+class ExchangeActivity : Activity() {
+    private val green = Color.parseColor("#0BA868")
+    private val red = Color.parseColor("#F6465D")
+    private val ink = Color.parseColor("#111111")
+    private val grey = Color.parseColor("#8A8F99")
+    private val soft = Color.parseColor("#F3F4F6")
+    private val codes = listOf("btc", "eth", "bnb", "sol", "xrp", "ada", "doge", "trx", "ltc", "link", "dot", "avax", "shib", "uni", "atom", "bch", "etc", "not")
+    private var rows = listOf<Row>()
+    private var mood = -1
+    private var dominance = "—"
+    private var tab = 0
+    private var filter = 0
+    private var query = ""
+    private var coin = "btc"
+    private var asks = listOf<Pair<Double, Double>>()
+    private var bids = listOf<Pair<Double, Double>>()
+    private var failed = false
+    private lateinit var box: LinearLayout
+    private lateinit var head: LinearLayout
+    private lateinit var nav: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() { load(); handler.postDelayed(this, 20000) }
+    }
+    private val prefs by lazy { getSharedPreferences("pilex", MODE_PRIVATE) }
+    private fun lang() = prefs.getInt("lang", 0)
+    private fun t(key: String) = words.getValue(key).split("|")[lang()]
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        build()
+    }
+
+    override fun onResume() { super.onResume(); handler.post(tick) }
+    override fun onPause() { super.onPause(); handler.removeCallbacks(tick) }
+
+    private fun build() {
+        val root = column()
+        root.setBackgroundColor(Color.WHITE)
+        root.layoutDirection = if (lang() == 0 || lang() == 2) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        head = column()
+        head.setPadding(dp(16), dp(12), dp(16), 0)
+        box = column()
+        box.setPadding(dp(16), 0, dp(16), dp(16))
+        val scroll = ScrollView(this)
+        scroll.addView(box)
+        nav = LinearLayout(this)
+        nav.setPadding(0, dp(8), 0, dp(8))
+        root.addView(head)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(View(this).apply { setBackgroundColor(soft) }, LinearLayout.LayoutParams(-1, dp(1)))
+        root.addView(nav)
+        setContentView(root)
+        open(tab)
+    }
+
+    private fun open(i: Int) {
+        tab = i
+        head.removeAllViews()
+        if (i < 2) {
+            val e = EditText(this)
+            e.hint = "🔍  " + t("search")
+            e.setText(query)
+            e.textSize = 15f
+            e.setSingleLine()
+            e.setTextColor(ink)
+            e.setHintTextColor(grey)
+            e.background = round(soft, 24)
+            e.setPadding(dp(16), dp(10), dp(16), dp(10))
+            e.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { query = s.toString().trim(); fill() }
+            })
+            head.addView(e, LinearLayout.LayoutParams(-1, -2))
+        }
+        nav.removeAllViews()
+        listOf("home" to 0, "markets" to 1, "book" to 4, "signal" to 3, "more" to 2).forEachIndexed { n, (key, icon) ->
+            val c = column()
+            c.gravity = Gravity.CENTER
+            val color = if (n == tab) ink else grey
+            c.addView(Icon(this, icon, color), LinearLayout.LayoutParams(dp(24), dp(24)))
+            c.addView(text(t(key), 11f, color, n == tab))
+            c.setOnClickListener { if (n == 3) go(SignalActivity::class.java) else open(n) }
+            nav.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        fill()
+        load()
+    }
+
+    private fun fill() {
+        box.removeAllViews()
+        if (failed) box.addView(text(t("error"), 13f, red))
+        when (tab) {
+            0 -> { if (query.isEmpty()) header(); list() }
+            1 -> list()
+            2 -> orderBook()
+            else -> more()
+        }
+    }
+
+    private fun header() {
+        val quick = LinearLayout(this)
+        fun action(icon: Int, key: String, run: () -> Unit) {
+            val c = column()
+            c.gravity = Gravity.CENTER
+            val frame = column()
+            frame.gravity = Gravity.CENTER
+            frame.background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setStroke(dp(1), Color.parseColor("#E5E7EB")) }
+            frame.addView(Icon(this, icon, ink), LinearLayout.LayoutParams(dp(26), dp(26)))
+            c.addView(frame, LinearLayout.LayoutParams(dp(56), dp(56)))
+            c.addView(text(t(key), 11f, ink))
+            c.setOnClickListener { run() }
+            quick.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        action(0, "iran") { go(IranActivity::class.java) }
+        action(2, "chart") { startActivity(Intent(this, ChartActivity::class.java).putExtra("code", coin)) }
+        action(3, "signal") { go(SignalActivity::class.java) }
+        action(4, "tools") { go(ToolsActivity::class.java) }
+        box.addView(quick, margin(16))
+        val cards = LinearLayout(this)
+        val left = card()
+        left.addView(text(t("mood"), 12f, grey))
+        left.addView(Gauge(this, mood), LinearLayout.LayoutParams(-1, dp(80)))
+        val right = card()
+        right.addView(text(t("dom"), 12f, grey))
+        right.addView(text(dominance, 24f, ink, true))
+        cards.addView(left, LinearLayout.LayoutParams(0, dp(132), 1f))
+        cards.addView(right, LinearLayout.LayoutParams(0, dp(132), 1f).apply { marginStart = dp(10) })
+        box.addView(cards, margin(16))
+    }
+
+    private fun list() {
+        val tabs = LinearLayout(this)
+        listOf("hot", "gain", "lose", "fav").forEachIndexed { i, key ->
+            val v = text(t(key), 15f, if (i == filter) ink else grey, i == filter)
+            v.setPadding(0, dp(8), dp(12), dp(8))
+            v.setOnClickListener { filter = i; fill() }
+            tabs.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        box.addView(tabs, margin(12))
+        val fav = prefs.getStringSet("fav", emptySet())!!
+        var shown = rows.filter { query.isEmpty() || it.code.contains(query, true) }
+        shown = when (filter) {
+            0 -> shown.sortedByDescending { it.volume }
+            1 -> shown.filter { it.change > 0 }.sortedByDescending { it.change }
+            2 -> shown.filter { it.change < 0 }.sortedBy { it.change }
+            else -> shown.filter { it.code in fav }
+        }
+        shown.forEach { x ->
+            val r = LinearLayout(this)
+            r.gravity = Gravity.CENTER_VERTICAL
+            r.setPadding(0, dp(12), 0, dp(12))
+            val logo = text(x.code.take(1).uppercase(), 16f, Color.WHITE, true)
+            logo.gravity = Gravity.CENTER
+            val hue = floatArrayOf((codes.indexOf(x.code) * 47 % 360).toFloat(), 0.65f, 0.8f)
+            logo.background = round(Color.HSVToColor(hue), 20)
+            r.addView(logo, LinearLayout.LayoutParams(dp(36), dp(36)))
+            val name = column()
+            name.setPadding(dp(10), 0, dp(10), 0)
+            name.addView(text((if (x.code in fav) "★ " else "") + x.code.uppercase(), 16f, ink, true))
+            name.addView(text("Vol ${short(x.volume)}", 11f, grey))
+            r.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+            val color = if (x.change >= 0) green else red
+            r.addView(text(number(x.price), 16f, color, true))
+            val pill = text("\u200E" + String.format(Locale.US, "%+.2f%%", x.change), 14f, Color.WHITE, true)
+            pill.gravity = Gravity.CENTER
+            pill.background = round(color, 6)
+            r.addView(pill, LinearLayout.LayoutParams(dp(86), dp(36)).apply { marginStart = dp(14) })
+            r.setOnClickListener { coin = x.code; asks = listOf(); bids = listOf(); open(2) }
+            r.setOnLongClickListener {
+                val set = fav.toMutableSet()
+                if (!set.remove(x.code)) set.add(x.code)
+                prefs.edit().putStringSet("fav", set).apply()
+                fill()
+                true
+            }
+            box.addView(r)
+        }
+        box.addView(text(t("hold"), 11f, grey))
+    }
+
+    private fun orderBook() {
+        box.addView(text("${coin.uppercase()} / USDT", 22f, ink, true), margin(12))
+        box.addView(text(t("view"), 11f, grey))
+        box.addView(Button(this).apply {
+            text = t("chart")
+            setOnClickListener { startActivity(Intent(this@ExchangeActivity, ChartActivity::class.java).putExtra("code", coin)) }
+        })
+        val max = (asks + bids).maxOfOrNull { it.second } ?: 1.0
+        fun line(p: Pair<Double, Double>, color: Int) {
+            val r = LinearLayout(this)
+            val depth = (p.second / max * 10000).toInt()
+            val bar = android.graphics.drawable.ClipDrawable(round((color and 0x00FFFFFF) or 0x22000000, 0), Gravity.RIGHT, 1)
+            bar.level = depth
+            r.background = bar
+            r.setPadding(0, dp(5), 0, dp(5))
+            r.addView(text(number(p.first), 14f, color), LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(text(short(p.second), 14f, ink))
+            box.addView(r)
+        }
+        asks.reversed().forEach { line(it, red) }
+        rows.find { it.code == coin }?.let { box.addView(text(number(it.price), 26f, if (it.change >= 0) green else red, true)) }
+        bids.forEach { line(it, green) }
+    }
+
+    private fun more() {
+        fun item(key: String, run: () -> Unit) {
+            val v = text(t(key) + "  ›", 17f, ink)
+            v.setPadding(0, dp(18), 0, dp(18))
+            v.setOnClickListener { run() }
+            box.addView(v)
+        }
+        item("iran") { go(IranActivity::class.java) }
+        item("tools") { go(ToolsActivity::class.java) }
+        item("dash") { go(HubActivity::class.java) }
+        item("lang") {
+            AlertDialog.Builder(this).setItems(arrayOf("فارسی", "English", "العربية", "Türkçe")) { _, i ->
+                prefs.edit().putInt("lang", i).apply()
+                build()
+            }.show()
+        }
+    }
+
+    private fun get(url: String): String {
+        val c = URL(url).openConnection()
+        c.connectTimeout = 8000
+        c.readTimeout = 8000
+        return c.getInputStream().bufferedReader().readText()
+    }
+
+    private fun load() {
+        val wanted = coin
+        val onBook = tab == 2
+        Thread {
+            val fresh = runCatching {
+                val s = JSONObject(get("https://apiv2.nobitex.ir/market/stats?srcCurrency=${codes.joinToString(",")}&dstCurrency=usdt")).getJSONObject("stats")
+                codes.mapNotNull { code ->
+                    val o = s.optJSONObject("$code-usdt") ?: return@mapNotNull null
+                    val price = o.optString("latest").toDoubleOrNull() ?: return@mapNotNull null
+                    Row(code, price, o.optString("dayChange").toDoubleOrNull() ?: 0.0, o.optString("volumeDst").toDoubleOrNull() ?: 0.0)
+                }
+            }.getOrNull()
+            runOnUiThread { failed = fresh.isNullOrEmpty(); if (!fresh.isNullOrEmpty()) rows = fresh; fill() }
+            if (onBook) runCatching {
+                val j = JSONObject(get("https://apiv2.nobitex.ir/v3/orderbook/${wanted.uppercase()}USDT"))
+                fun side(a: JSONArray) = List(a.length()) { a.getJSONArray(it).getString(0).toDouble() to a.getJSONArray(it).getString(1).toDouble() }
+                var sell = side(j.getJSONArray("asks"))
+                var buy = side(j.getJSONArray("bids"))
+                if (sell.isNotEmpty() && buy.isNotEmpty() && sell.minOf { it.first } < buy.maxOf { it.first }) sell = buy.also { buy = sell }
+                runOnUiThread {
+                    if (wanted == coin) { asks = sell.sortedBy { it.first }.take(8); bids = buy.sortedByDescending { it.first }.take(8); fill() }
+                }
+            }
+            if (mood < 0) runCatching {
+                mood = JSONObject(get("https://api.alternative.me/fng/")).getJSONArray("data").getJSONObject(0).getString("value").toInt()
+            }
+            if (dominance == "—") runCatching {
+                dominance = JSONArray(get("https://api.coinlore.net/api/global/")).getJSONObject(0).getString("btc_d") + "%"
+                runOnUiThread { if (tab == 0) fill() }
+            }
+        }.start()
+    }
+
+    private fun go(c: Class<*>) = startActivity(Intent(this, c))
+    private fun number(v: Double) = String.format(Locale.US, if (v >= 100) "%,.1f" else if (v >= 1) "%.4f" else "%.8f", v)
+    private fun short(v: Double) = if (v >= 1e6) String.format(Locale.US, "%.2fM", v / 1e6) else if (v >= 1e3) String.format(Locale.US, "%.2fK", v / 1e3) else String.format(Locale.US, "%.2f", v)
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun round(color: Int, r: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
+    private fun margin(top: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) }
+    private fun card() = column().apply {
+        setPadding(dp(14), dp(12), dp(14), dp(10))
+        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setStroke(dp(1), Color.parseColor("#E5E7EB")) }
+    }
+    private fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = s
+        textSize = size
+        setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+    }
+}
