@@ -22,6 +22,10 @@ import java.util.Locale
 class Row(val code: String, val price: Double, val change: Double, val volume: Double)
 
 private val words = mapOf(
+    "market" to "بازار|Market|سوق|Piyasa", "limit" to "محدود|Limit|محدد|Limit", "price" to "قیمت|Price|السعر|Fiyat",
+    "orders" to "سفارش‌های باز|Open orders|الأوامر المفتوحة|Açık emirler", "cancel" to "لغو|Cancel|إلغاء|İptal",
+    "tp" to "حد سود|Take profit|جني الأرباح|Kâr al", "sl" to "حد ضرر|Stop loss|وقف الخسارة|Zarar durdur",
+    "bad" to "ورودی نادرست است|Invalid input|إدخال غير صالح|Geçersiz giriş",
     "trade" to "معامله|Trade|تداول|İşlem", "futures" to "فیوچرز|Futures|العقود|Vadeli",
     "assets" to "دارایی|Assets|الأصول|Varlık", "demo" to "حساب آزمایشی|Demo|تجريبي|Demo",
     "buy" to "خرید|Buy|شراء|Al", "sell" to "فروش|Sell|بيع|Sat", "long" to "لانگ|Long|شراء|Long",
@@ -38,8 +42,7 @@ private val words = mapOf(
     "chart" to "نمودار|Chart|الرسم|Grafik", "mood" to "احساس بازار|Sentiment|مزاج السوق|Piyasa hissi",
     "dom" to "سلطه بیت‌کوین|BTC dominance|هيمنة بيتكوين|BTC hakimiyeti", "hot" to "داغ|Trending|الرائج|Trend",
     "gain" to "صعودی|Gainers|الرابحون|Yükselen", "lose" to "نزولی|Losers|الخاسرون|Düşen",
-    "fav" to "علاقه‌مندی|Favorites|المفضلة|Favoriler", "price" to "آخرین قیمت|Last price|السعر|Son fiyat",
-    "lang" to "زبان|Language|اللغة|Dil", "dash" to "داشبورد و ویجت|Dashboard & widgets|اللوحة والأدوات|Panel ve widget",
+    "fav" to "علاقه‌مندی|Favorites|المفضلة|Favoriler", "lang" to "زبان|Language|اللغة|Dil", "dash" to "داشبورد و ویجت|Dashboard & widgets|اللوحة والأدوات|Panel ve widget",
     "error" to "داده در دسترس نیست|Data unavailable|البيانات غير متوفرة|Veri yok",
     "view" to "فقط نمایش؛ معامله انجام نمی‌شود|View only, no trading|للعرض فقط|Sadece görüntüleme",
     "hold" to "نگه‌داشتن: افزودن به علاقه‌مندی|Long press to favorite|اضغط مطولاً للتفضيل|Favori için basılı tut"
@@ -166,14 +169,25 @@ class ExchangeActivity : Activity() {
         load()
     }
 
+    private var panel: TradePanel? = null
+
     private fun fill() {
+        if (tab == 2 || tab == 3) {
+            var current = panel
+            if (current == null || current.parent !== box || current.code != coin || current.futures != (tab == 3)) {
+                box.removeAllViews()
+                current = TradePanel(this, coin, tab == 3, ::t, { pick() }) { fill() }
+                panel = current
+                box.addView(current)
+            }
+            current.update(prices(), asks, bids)
+            return
+        }
         box.removeAllViews()
         if (failed) box.addView(text(t("error"), 13f, red))
         when (tab) {
             0 -> { if (query.isEmpty()) header(); list() }
             1 -> list()
-            2 -> { orderBook(); Demo.spot(this, box, coin, rows.find { it.code == coin }?.price, ::t) { fill() } }
-            3 -> Demo.futures(this, box, coin, prices(), ::t, { pick() }) { fill() }
             else -> Demo.assets(this, box, prices(), ::t) { fill() }
         }
     }
@@ -260,35 +274,10 @@ class ExchangeActivity : Activity() {
         box.addView(text(t("hold"), 11f, grey))
     }
 
-    private fun orderBook() {
-        box.addView(text("${coin.uppercase()} / USDT ▾", 22f, ink, true), margin(12))
-        box.addView(text(t("view"), 11f, grey))
-        box.getChildAt(0).setOnClickListener { pick() }
-        box.addView(Button(this).apply {
-            text = t("chart")
-            setOnClickListener { startActivity(Intent(this@ExchangeActivity, ChartActivity::class.java).putExtra("code", coin)) }
-        })
-        val max = (asks + bids).maxOfOrNull { it.second } ?: 1.0
-        fun line(p: Pair<Double, Double>, color: Int) {
-            val r = LinearLayout(this)
-            val depth = (p.second / max * 10000).toInt()
-            val bar = android.graphics.drawable.ClipDrawable(round((color and 0x00FFFFFF) or 0x22000000, 0), Gravity.RIGHT, 1)
-            bar.level = depth
-            r.background = bar
-            r.setPadding(0, dp(5), 0, dp(5))
-            r.addView(text(number(p.first), 14f, color), LinearLayout.LayoutParams(0, -2, 1f))
-            r.addView(text(short(p.second), 14f, ink))
-            box.addView(r)
-        }
-        asks.reversed().forEach { line(it, red) }
-        rows.find { it.code == coin }?.let { box.addView(text(number(it.price), 26f, if (it.change >= 0) green else red, true)) }
-        bids.forEach { line(it, green) }
-    }
-
     private fun prices() = rows.associate { it.code to it.price }
 
     private fun pick() {
-        AlertDialog.Builder(this).setItems(codes.map { it.uppercase() }.toTypedArray()) { _, i -> coin = codes[i]; fill() }.show()
+        AlertDialog.Builder(this).setItems(codes.map { it.uppercase() }.toTypedArray()) { _, i -> coin = codes[i]; asks = listOf(); bids = listOf(); fill(); load() }.show()
     }
 
     private fun menu() {
@@ -313,7 +302,7 @@ class ExchangeActivity : Activity() {
 
     private fun load() {
         val wanted = coin
-        val onBook = tab == 2
+        val onBook = tab == 2 || tab == 3
         Thread {
             val fresh = runCatching {
                 val s = JSONObject(get("https://apiv2.nobitex.ir/market/stats?srcCurrency=${codes.joinToString(",")}&dstCurrency=usdt")).getJSONObject("stats")
@@ -323,7 +312,7 @@ class ExchangeActivity : Activity() {
                     Row(code, price, o.optString("dayChange").toDoubleOrNull() ?: 0.0, o.optString("volumeDst").toDoubleOrNull() ?: 0.0)
                 }
             }.getOrNull()
-            runOnUiThread { failed = fresh.isNullOrEmpty(); if (!fresh.isNullOrEmpty()) rows = fresh; fill() }
+            runOnUiThread { failed = fresh.isNullOrEmpty(); if (!fresh.isNullOrEmpty()) { rows = fresh; Orders.process(this, prices()) }; fill() }
             if (onBook) runCatching {
                 val j = JSONObject(get("https://apiv2.nobitex.ir/v3/orderbook/${wanted.uppercase()}USDT"))
                 fun side(a: JSONArray) = List(a.length()) { a.getJSONArray(it).getString(0).toDouble() to a.getJSONArray(it).getString(1).toDouble() }

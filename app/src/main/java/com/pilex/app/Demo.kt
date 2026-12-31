@@ -67,7 +67,7 @@ object Demo {
 
     private fun money(v: Double) = String.format(Locale.US, "%,.2f", v)
 
-    private fun pnl(p: JSONObject, price: Double) =
+    fun pnl(p: JSONObject, price: Double) =
         (price - p.getDouble("entry")) / p.getDouble("entry") * p.getInt("side") * p.getDouble("margin") * p.getInt("lev")
 
     private fun label(a: Activity, box: LinearLayout, s: String, size: Float = 15f, color: Int = Color.parseColor("#111111")) {
@@ -94,84 +94,14 @@ object Demo {
         }.setNegativeButton("✗", null).show()
     }
 
-    fun spot(a: Activity, box: LinearLayout, code: String, price: Double?, t: (String) -> String, refresh: () -> Unit) {
-        val acc = account(a)
-        val held = acc.optDouble(code, 0.0)
-        label(a, box, "${t("demo")}  •  USDT ${money(acc.getDouble("usdt"))}  •  ${code.uppercase()} $held", 13f)
-        if (price == null) return
-        button(a, box, t("buy"), "#0BA868") {
-            ask(a, "${t("amount")} (USDT)", "") { v ->
-                val now = account(a)
-                if (v > now.getDouble("usdt")) Toast.makeText(a, t("low"), Toast.LENGTH_SHORT).show() else {
-                    now.put("usdt", now.getDouble("usdt") - v).put(code, now.optDouble(code, 0.0) + v * (1 - FEE) / price)
-                    save(a, now)
-                    refresh()
-                }
-            }
-        }
-        button(a, box, t("sell"), "#F6465D") {
-            ask(a, "${t("amount")} (${code.uppercase()})", held.toString()) { v ->
-                val now = account(a)
-                val have = now.optDouble(code, 0.0)
-                if (v > have) Toast.makeText(a, t("low"), Toast.LENGTH_SHORT).show() else {
-                    now.put(code, have - v).put("usdt", now.getDouble("usdt") + v * price * (1 - FEE))
-                    save(a, now)
-                    refresh()
-                }
-            }
-        }
-    }
-
-    fun futures(a: Activity, box: LinearLayout, code: String, prices: Map<String, Double>, t: (String) -> String, pick: () -> Unit, refresh: () -> Unit) {
-        val acc = account(a)
-        val price = prices[code]
-        val lev = acc.optInt("lev", 5)
-        label(a, box, "${code.uppercase()}/USDT ▾   ${price ?: "—"}", 22f)
-        box.getChildAt(box.childCount - 1).setOnClickListener { pick() }
-        label(a, box, "${t("demo")}  •  USDT ${money(acc.getDouble("usdt"))}", 13f)
-        button(a, box, "${t("leverage")} ${lev}x", "#333333") {
-            val list = intArrayOf(1, 3, 5, 10, 20)
-            AlertDialog.Builder(a).setItems(list.map { "${it}x" }.toTypedArray()) { _, i -> save(a, account(a).put("lev", list[i])); refresh() }.show()
-        }
-        fun open(side: Int) {
-            val entry = price ?: return
-            ask(a, "Margin (USDT)", "") { v ->
-                val now = account(a)
-                val cost = v + v * lev * FEE
-                if (cost > now.getDouble("usdt")) Toast.makeText(a, t("low"), Toast.LENGTH_SHORT).show() else {
-                    save(a, now.put("usdt", now.getDouble("usdt") - cost))
-                    Store.edit(a, "positions") { it.add(JSONObject().put("code", code).put("side", side).put("entry", entry).put("margin", v).put("lev", lev)) }
-                    refresh()
-                }
-            }
-        }
-        button(a, box, t("long"), "#0BA868") { open(1) }
-        button(a, box, t("short"), "#F6465D") { open(-1) }
-        Store.edit(a, "positions") { l ->
-            l.removeAll { p -> prices[p.getString("code")]?.let { pnl(p, it) <= -p.getDouble("margin") } == true }
-        }
-        label(a, box, t("positions"), 18f)
-        Store.list(a, "positions").forEachIndexed { i, p ->
-            val now = prices[p.getString("code")]
-            val gain = now?.let { pnl(p, it) }
-            label(a, box, "${p.getString("code").uppercase()} ${if (p.getInt("side") > 0) t("long") else t("short")} ${p.getInt("lev")}x\n" +
-                "Entry ${p.getDouble("entry")}  Margin ${money(p.getDouble("margin"))}\nPNL ${gain?.let { money(it) } ?: "—"}",
-                15f, Color.parseColor(if ((gain ?: 0.0) >= 0) "#0BA868" else "#F6465D"))
-            if (now != null) button(a, box, t("close"), "#333333") {
-                val fee = p.getDouble("margin") * p.getInt("lev") * FEE
-                val account = account(a)
-                save(a, account.put("usdt", account.getDouble("usdt") + maxOf(0.0, p.getDouble("margin") + pnl(p, now) - fee)))
-                Store.edit(a, "positions") { it.removeAt(i) }
-                refresh()
-            }
-        }
-    }
-
     fun assets(a: Activity, box: LinearLayout, prices: Map<String, Double>, t: (String) -> String, refresh: () -> Unit) {
         val acc = account(a)
         val holdings = prices.keys.filter { acc.optDouble(it, 0.0) > 1e-10 }
         val open = Store.list(a, "positions").sumOf { p -> p.getDouble("margin") + (prices[p.getString("code")]?.let { pnl(p, it) } ?: 0.0) }
-        val total = acc.getDouble("usdt") + open + holdings.sumOf { acc.getDouble(it) * prices.getValue(it) }
+        val reserved = Store.list(a, "orders").sumOf { o ->
+            if (Orders.refundKey(o) == "usdt") o.getDouble("reserved") else o.getDouble("reserved") * (prices[o.getString("code")] ?: 0.0)
+        }
+        val total = acc.getDouble("usdt") + open + reserved + holdings.sumOf { acc.getDouble(it) * prices.getValue(it) }
         label(a, box, "${t("total")} (${t("demo")})", 13f, Color.GRAY)
         label(a, box, "${money(total)} USDT", 34f)
         label(a, box, "PNL ${money(total - 10000 - acc.optDouble("added", 0.0))}", 15f)
@@ -189,6 +119,7 @@ object Demo {
             AlertDialog.Builder(a).setMessage(t("reset") + "?").setPositiveButton("✓") { _, _ ->
                 Store.edit(a, "account") { it.clear() }
                 Store.edit(a, "positions") { it.clear() }
+                Store.edit(a, "orders") { it.clear() }
                 refresh()
             }.setNegativeButton("✗", null).show()
         }
