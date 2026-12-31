@@ -22,6 +22,15 @@ import java.util.Locale
 class Row(val code: String, val price: Double, val change: Double, val volume: Double)
 
 private val words = mapOf(
+    "trade" to "معامله|Trade|تداول|İşlem", "futures" to "فیوچرز|Futures|العقود|Vadeli",
+    "assets" to "دارایی|Assets|الأصول|Varlık", "demo" to "حساب آزمایشی|Demo|تجريبي|Demo",
+    "buy" to "خرید|Buy|شراء|Al", "sell" to "فروش|Sell|بيع|Sat", "long" to "لانگ|Long|شراء|Long",
+    "short" to "شورت|Short|بيع|Short", "amount" to "مقدار|Amount|الكمية|Miktar",
+    "low" to "موجودی کافی نیست|Insufficient balance|الرصيد غير كاف|Yetersiz bakiye",
+    "leverage" to "اهرم|Leverage|الرافعة|Kaldıraç", "positions" to "پوزیشن‌ها|Positions|المراكز|Pozisyonlar",
+    "close" to "بستن|Close|إغلاق|Kapat", "total" to "ارزش کل|Total value|القيمة الإجمالية|Toplam",
+    "add" to "افزایش موجودی آزمایشی|Add demo funds|إضافة رصيد تجريبي|Demo bakiye ekle",
+    "reset" to "شروع دوباره حساب|Reset account|إعادة الضبط|Hesabı sıfırla",
     "home" to "خانه|Home|الرئيسية|Ana Sayfa", "markets" to "بازار|Markets|الأسواق|Piyasalar",
     "book" to "دفتر سفارش|Order book|دفتر الأوامر|Emir defteri", "signal" to "سیگنال|Signals|الإشارات|Sinyaller",
     "more" to "بیشتر|More|المزيد|Daha", "search" to "جست‌وجو|Search|بحث|Ara",
@@ -120,6 +129,12 @@ class ExchangeActivity : Activity() {
     private fun open(i: Int) {
         tab = i
         head.removeAllViews()
+        val top = LinearLayout(this)
+        top.gravity = Gravity.CENTER_VERTICAL
+        val profile = Glyph(this, 5, ink)
+        profile.setOnClickListener { menu() }
+        top.addView(profile, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) })
+        head.addView(top, margin(0))
         if (i < 2) {
             val e = EditText(this)
             e.hint = "🔍  " + t("search")
@@ -135,16 +150,16 @@ class ExchangeActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) { query = s.toString().trim(); fill() }
             })
-            head.addView(e, LinearLayout.LayoutParams(-1, -2))
+            top.addView(e, LinearLayout.LayoutParams(0, -2, 1f))
         }
         nav.removeAllViews()
-        listOf("home" to 0, "markets" to 1, "book" to 4, "signal" to 3, "more" to 2).forEachIndexed { n, (key, icon) ->
+        listOf("home" to 0, "markets" to 1, "trade" to 2, "futures" to 3, "assets" to 4).forEachIndexed { n, (key, icon) ->
             val c = column()
             c.gravity = Gravity.CENTER
             val color = if (n == tab) ink else grey
-            c.addView(Icon(this, icon, color), LinearLayout.LayoutParams(dp(24), dp(24)))
+            c.addView(Glyph(this, icon, color), LinearLayout.LayoutParams(dp(24), dp(24)))
             c.addView(text(t(key), 11f, color, n == tab))
-            c.setOnClickListener { if (n == 3) go(SignalActivity::class.java) else open(n) }
+            c.setOnClickListener { open(n) }
             nav.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
         }
         fill()
@@ -157,8 +172,9 @@ class ExchangeActivity : Activity() {
         when (tab) {
             0 -> { if (query.isEmpty()) header(); list() }
             1 -> list()
-            2 -> orderBook()
-            else -> more()
+            2 -> { orderBook(); Demo.spot(this, box, coin, rows.find { it.code == coin }?.price, ::t) { fill() } }
+            3 -> Demo.futures(this, box, coin, prices(), ::t, { pick() }) { fill() }
+            else -> Demo.assets(this, box, prices(), ::t) { fill() }
         }
     }
 
@@ -219,6 +235,7 @@ class ExchangeActivity : Activity() {
             val hue = floatArrayOf((codes.indexOf(x.code) * 47 % 360).toFloat(), 0.65f, 0.8f)
             logo.background = round(Color.HSVToColor(hue), 20)
             r.addView(logo, LinearLayout.LayoutParams(dp(36), dp(36)))
+            Logos.load(this, logo, x.code)
             val name = column()
             name.setPadding(dp(10), 0, dp(10), 0)
             name.addView(text((if (x.code in fav) "★ " else "") + x.code.uppercase(), 16f, ink, true))
@@ -244,8 +261,9 @@ class ExchangeActivity : Activity() {
     }
 
     private fun orderBook() {
-        box.addView(text("${coin.uppercase()} / USDT", 22f, ink, true), margin(12))
+        box.addView(text("${coin.uppercase()} / USDT ▾", 22f, ink, true), margin(12))
         box.addView(text(t("view"), 11f, grey))
+        box.getChildAt(0).setOnClickListener { pick() }
         box.addView(Button(this).apply {
             text = t("chart")
             setOnClickListener { startActivity(Intent(this@ExchangeActivity, ChartActivity::class.java).putExtra("code", coin)) }
@@ -267,22 +285,23 @@ class ExchangeActivity : Activity() {
         bids.forEach { line(it, green) }
     }
 
-    private fun more() {
-        fun item(key: String, run: () -> Unit) {
-            val v = text(t(key) + "  ›", 17f, ink)
-            v.setPadding(0, dp(18), 0, dp(18))
-            v.setOnClickListener { run() }
-            box.addView(v)
-        }
-        item("iran") { go(IranActivity::class.java) }
-        item("tools") { go(ToolsActivity::class.java) }
-        item("dash") { go(HubActivity::class.java) }
-        item("lang") {
-            AlertDialog.Builder(this).setItems(arrayOf("فارسی", "English", "العربية", "Türkçe")) { _, i ->
-                prefs.edit().putInt("lang", i).apply()
-                build()
+    private fun prices() = rows.associate { it.code to it.price }
+
+    private fun pick() {
+        AlertDialog.Builder(this).setItems(codes.map { it.uppercase() }.toTypedArray()) { _, i -> coin = codes[i]; fill() }.show()
+    }
+
+    private fun menu() {
+        val pages = listOf(t("iran") to IranActivity::class.java, t("signal") to SignalActivity::class.java,
+            t("tools") to ToolsActivity::class.java, t("dash") to HubActivity::class.java)
+        AlertDialog.Builder(this).setTitle("pilex • " + t("demo"))
+            .setItems((pages.map { it.first } + t("lang")).toTypedArray()) { _, i ->
+                if (i < pages.size) go(pages[i].second) else AlertDialog.Builder(this)
+                    .setItems(arrayOf("فارسی", "English", "العربية", "Türkçe")) { _, l ->
+                        prefs.edit().putInt("lang", l).apply()
+                        build()
+                    }.show()
             }.show()
-        }
     }
 
     private fun get(url: String): String {
