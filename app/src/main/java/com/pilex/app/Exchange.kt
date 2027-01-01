@@ -22,6 +22,8 @@ import java.util.Locale
 class Row(val code: String, val price: Double, val change: Double, val volume: Double)
 
 private val words = mapOf(
+    "history" to "تاریخچه|History|السجل|Geçmiş", "overview" to "کلی|Overview|نظرة عامة|Genel",
+    "spot" to "اسپات|Spot|الفوري|Spot",
     "market" to "بازار|Market|سوق|Piyasa", "limit" to "محدود|Limit|محدد|Limit", "price" to "قیمت|Price|السعر|Fiyat",
     "orders" to "سفارش‌های باز|Open orders|الأوامر المفتوحة|Açık emirler", "cancel" to "لغو|Cancel|إلغاء|İptal",
     "tp" to "حد سود|Take profit|جني الأرباح|Kâr al", "sl" to "حد ضرر|Stop loss|وقف الخسارة|Zarar durdur",
@@ -104,6 +106,7 @@ class ExchangeActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (!prefs.getBoolean("light_set", false)) prefs.edit().putBoolean("dark", false).putBoolean("light_set", true).apply()
         build()
     }
 

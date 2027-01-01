@@ -103,31 +103,59 @@ object Demo {
         return acc.getDouble("usdt") + positions + orders + prices.keys.sumOf { acc.optDouble(it, 0.0) * prices.getValue(it) }
     }
 
+    private var page = 0
+
     fun assets(a: Activity, box: LinearLayout, prices: Map<String, Double>, t: (String) -> String, refresh: () -> Unit) {
         val acc = account(a)
-        val holdings = prices.keys.filter { acc.optDouble(it, 0.0) > 1e-10 }
-        val open = Store.list(a, "positions").sumOf { p -> p.getDouble("margin") + (prices[p.getString("code")]?.let { pnl(p, it) } ?: 0.0) }
         val total = total(a, prices)
-        label(a, box, "${t("total")} (${t("demo")})", 13f, Color.GRAY)
-        label(a, box, "${money(total)} USDT", 34f)
-        label(a, box, "PNL ${money(total - 10000 - acc.optDouble("added", 0.0))}", 15f)
-        label(a, box, "USDT   ${money(acc.getDouble("usdt"))}", 17f)
-        label(a, box, "Futures   ${money(open)}", 17f)
-        holdings.forEach { label(a, box, "${it.uppercase()}   ${acc.getDouble(it)}   ≈ ${money(acc.getDouble(it) * prices.getValue(it))}", 17f) }
-        button(a, box, t("add"), "#111111") {
-            ask(a, "USDT", "1000") { v ->
-                val now = account(a)
-                save(a, now.put("usdt", now.getDouble("usdt") + v).put("added", now.optDouble("added", 0.0) + v))
-                refresh()
+        val futures = Store.list(a, "positions").sumOf { p -> p.getDouble("margin") + (prices[p.getString("code")]?.let { pnl(p, it) } ?: 0.0) }
+        val tabs = LinearLayout(a)
+        listOf(t("overview"), t("spot"), t("futures"), t("history")).forEachIndexed { i, name ->
+            tabs.addView(TextView(a).apply {
+                text = name
+                textSize = if (i == page) 18f else 15f
+                setTextColor(if (i == page) Color.BLACK else Color.GRAY)
+                setPadding(0, 30, 0, 30)
+                setOnClickListener { page = i; refresh() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        box.addView(tabs)
+        val holdings = prices.keys.filter { acc.optDouble(it, 0.0) > 1e-10 }
+        if (page == 0) {
+            label(a, box, "${t("total")} (${t("demo")})", 13f, Color.GRAY)
+            label(a, box, if (prices.isEmpty()) "—" else "${money(total)} USDT", 32f)
+            if (prices.isNotEmpty()) label(a, box, "PNL ${money(total - 10000 - acc.optDouble("added", 0.0))}", 15f)
+            button(a, box, t("add"), "#1E2329") {
+                ask(a, "USDT", "1000") { v ->
+                    val now = account(a)
+                    save(a, now.put("usdt", now.getDouble("usdt") + v).put("added", now.optDouble("added", 0.0) + v))
+                    refresh()
+                }
+            }
+            button(a, box, t("reset"), "#8A8F99") {
+                AlertDialog.Builder(a).setMessage(t("reset") + "?").setPositiveButton("✓") { _, _ ->
+                    listOf("account", "positions", "orders", "history").forEach { key -> Store.edit(a, key) { it.clear() } }
+                    refresh()
+                }.setNegativeButton("✗", null).show()
+            }
+            label(a, box, "${t("spot")}   ${money(total - futures)} USDT", 17f)
+            label(a, box, "${t("futures")}   ${money(futures)} USDT", 17f)
+        }
+        if (page == 1) {
+            label(a, box, "USDT   ${money(acc.getDouble("usdt"))}", 17f)
+            holdings.forEach { code ->
+                val row = LinearLayout(a)
+                val logo = TextView(a).apply { text = code.take(1).uppercase(); gravity = android.view.Gravity.CENTER }
+                row.addView(logo, LinearLayout.LayoutParams(80, 80))
+                Logos.load(a, logo, code)
+                label(a, row, "   ${code.uppercase()}   ${acc.getDouble(code)}\n   ≈ ${money(acc.getDouble(code) * prices.getValue(code))} USDT")
+                box.addView(row)
             }
         }
-        button(a, box, t("reset"), "#8A8F99") {
-            AlertDialog.Builder(a).setMessage(t("reset") + "?").setPositiveButton("✓") { _, _ ->
-                Store.edit(a, "account") { it.clear() }
-                Store.edit(a, "positions") { it.clear() }
-                Store.edit(a, "orders") { it.clear() }
-                refresh()
-            }.setNegativeButton("✗", null).show()
+        if (page == 2) {
+            label(a, box, "${money(futures)} USDT", 28f)
+            Store.list(a, "positions").forEach { label(a, box, "${it.getString("code").uppercase()} ${it.getInt("lev")}x   ${money(it.getDouble("margin"))} USDT") }
         }
+        if (page == 3) Store.list(a, "history").asReversed().forEach { label(a, box, it.getString("text"), 13f) }
     }
 }

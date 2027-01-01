@@ -26,7 +26,7 @@ class MenuActivity : Activity() {
         root.layoutDirection = if (lang == 0 || lang == 2) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         root.setPadding(40, 40, 40, 40)
         root.addView(text("‹  " + t("خدمات|Services|الخدمات|Hizmetler"), 22f, true).apply { setOnClickListener { finish() } })
-        root.addView(text("pilex • " + t("حساب آزمایشی|Demo account|حساب تجريبي|Demo hesap"), 14f))
+        root.addView(text((prefs.getString("name", null) ?: "pilex") + " • " + t("حساب آزمایشی|Demo account|حساب تجريبي|Demo hesap"), 14f))
         fun tools(tab: Int) = { startActivity(Intent(this, ToolsActivity::class.java).putExtra("tab", tab)) }
         fun go(c: Class<*>) = { startActivity(Intent(this, c)) }
 
@@ -46,6 +46,16 @@ class MenuActivity : Activity() {
             Item(t("ژورنال|Journal|السجل|Günlük"), 3, tools(3))
         ))
         section(root, t("تنظیمات|Settings|الإعدادات|Ayarlar"), listOf(
+            Item(t("نام پروفایل|Profile name|اسم الملف|Profil adı"), 5) {
+                val e = EditText(this)
+                e.setText(prefs.getString("name", ""))
+                AlertDialog.Builder(this).setView(e).setPositiveButton("✓") { _, _ ->
+                    prefs.edit().putString("name", e.text.toString().trim().ifEmpty { null }).apply()
+                    show()
+                }.show()
+                Unit
+            },
+            Item(t("ویجت|Widget|الأداة|Widget"), 4, go(HubActivity::class.java)),
             Item("Language", 5) {
                 AlertDialog.Builder(this).setItems(arrayOf("فارسی", "English", "العربية", "Türkçe")) { _, i ->
                     prefs.edit().putInt("lang", i).apply()

@@ -25,10 +25,16 @@ object Orders {
         save(c, a.put(key, a.optDouble(key, 0.0) + amount))
     }
 
+    fun log(c: Activity, line: String) {
+        val time = java.text.SimpleDateFormat("MM/dd HH:mm", Locale.US).format(java.util.Date())
+        Store.edit(c, "history") { it.add(JSONObject().put("text", "$time  $line")); while (it.size > 100) it.removeAt(0) }
+    }
+
     fun refundKey(o: JSONObject) = if (!o.getBoolean("futures") && o.getInt("side") < 0) o.getString("code") else "usdt"
 
     fun fill(c: Activity, o: JSONObject, price: Double) {
         val amount = o.getDouble("amount")
+        log(c, "${o.getString("code").uppercase()} ${if (o.getInt("side") > 0) "▲" else "▼"} ${plain(amount)} @ ${plain(price)}")
         when {
             o.getBoolean("futures") -> {
                 val lev = o.getInt("lev")
@@ -48,7 +54,10 @@ object Orders {
         val gain = (price - p.getDouble("entry")) / p.getDouble("entry") * p.getInt("side") * margin * p.getInt("lev")
         var found = false
         Store.edit(c, "positions") { l -> found = l.removeAll { it.toString() == p.toString() } }
-        if (found) add(c, "usdt", maxOf(0.0, margin + gain - margin * p.getInt("lev") * FEE))
+        if (found) {
+            add(c, "usdt", maxOf(0.0, margin + gain - margin * p.getInt("lev") * FEE))
+            log(c, "${p.getString("code").uppercase()} ✕ ${plain(price)}  PNL ${String.format(Locale.US, "%.2f", gain)}")
+        }
     }
 
     fun process(c: Activity, prices: Map<String, Double>) {
@@ -80,7 +89,7 @@ class TradePanel(
     private var limit = false
     private var lev = 5
     private var price: Double? = null
-    private var tabOrders = !futures
+    private var page = 0
     private val green = Color.parseColor("#0BA868")
     private val red = Color.parseColor("#F6465D")
     private val ink = Color.parseColor("#111111")
@@ -99,6 +108,13 @@ class TradePanel(
         val title = text("${code.uppercase()}/USDT ▾", 22f, ink, true)
         title.setOnClickListener { pick() }
         addView(title)
+        val mini = ProView(a, false).apply { pane = 0 }
+        addView(text("${code.uppercase()}/IRT • 15m", 11f, Color.GRAY))
+        addView(mini, LinearLayout.LayoutParams(-1, (220 * a.resources.displayMetrics.density).toInt()))
+        Thread {
+            val candles = runCatching { Engine.candles(code, "15", 200) }.getOrNull()
+            if (candles != null) a.runOnUiThread { mini.data = candles }
+        }.start()
         addView(button(t("chart"), ink) { a.startActivity(Intent(a, ChartActivity::class.java).putExtra("code", code)) })
         val columns = LinearLayout(a)
         val form = column()
@@ -201,26 +217,29 @@ class TradePanel(
         change?.let { book.addView(text(String.format(Locale.US, "%+.2f%%", it), 12f, if (it >= 0) green else red)) }
         bids.forEach { line(it, green) }
         lists.removeAllViews()
-        if (futures) toggle(lists, listOf(t("positions"), t("orders")), if (tabOrders) 1 else 0) { tabOrders = it == 1; changed() }
-        else lists.addView(text(t("orders"), 17f, ink, true))
-        if (tabOrders) for (o in Store.list(a, "orders")) {
-            val name = "${o.getString("code").uppercase()} ${if (o.getInt("side") > 0) "▲" else "▼"} ${plain(o.getDouble("amount"))} @ ${plain(o.getDouble("limit"))}"
-            lists.addView(text(name, 13f, ink))
-            lists.addView(button(t("cancel"), Color.GRAY) {
-                var found = false
-                Store.edit(a, "orders") { l -> found = l.removeAll { it.getLong("id") == o.getLong("id") } }
-                if (found) Orders.add(a, Orders.refundKey(o), o.getDouble("reserved"))
-                changed()
-            })
-        }
-        if (!futures || tabOrders) return
-        for (p in Store.list(a, "positions")) {
-            val now = prices[p.getString("code")]
-            val gain = now?.let { Demo.pnl(p, it) }
-            lists.addView(text("${p.getString("code").uppercase()} ${t(if (p.getInt("side") > 0) "long" else "short")} ${p.getInt("lev")}x  Entry ${plain(p.getDouble("entry"))}\n" +
-                "TP ${plain(p.optDouble("tp", 0.0))}  SL ${plain(p.optDouble("sl", 0.0))}  PNL ${gain?.let { String.format(Locale.US, "%.2f", it) } ?: "—"}",
-                13f, if ((gain ?: 0.0) >= 0) green else red))
-            if (now != null) lists.addView(button(t("close"), ink) { Orders.close(a, p, now); changed() })
+        val pages = if (futures) listOf("positions", "orders", "history") else listOf("orders", "history")
+        toggle(lists, pages.map { t(it) }, page) { page = it; changed() }
+        when (pages[page]) {
+            "orders" -> for (o in Store.list(a, "orders")) {
+                lists.addView(text("${o.getString("code").uppercase()} ${if (o.getInt("side") > 0) "▲" else "▼"} ${plain(o.getDouble("amount"))} @ ${plain(o.getDouble("limit"))}", 13f, ink))
+                lists.addView(button(t("cancel"), Color.GRAY) {
+                    var found = false
+                    Store.edit(a, "orders") { l -> found = l.removeAll { it.getLong("id") == o.getLong("id") } }
+                    if (found) Orders.add(a, Orders.refundKey(o), o.getDouble("reserved"))
+                    changed()
+                })
+            }
+            "history" -> for (h in Store.list(a, "history").asReversed().take(30)) {
+                lists.addView(text(h.getString("text"), 13f, ink))
+            }
+            else -> for (p in Store.list(a, "positions")) {
+                val now = prices[p.getString("code")]
+                val gain = now?.let { Demo.pnl(p, it) }
+                lists.addView(text("${p.getString("code").uppercase()} ${t(if (p.getInt("side") > 0) "long" else "short")} ${p.getInt("lev")}x  Entry ${plain(p.getDouble("entry"))}\n" +
+                    "TP ${plain(p.optDouble("tp", 0.0))}  SL ${plain(p.optDouble("sl", 0.0))}  PNL ${gain?.let { String.format(Locale.US, "%.2f", it) } ?: "—"}",
+                    13f, if ((gain ?: 0.0) >= 0) green else red))
+                if (now != null) lists.addView(button(t("close"), ink) { Orders.close(a, p, now); changed() })
+            }
         }
     }
 
