@@ -90,6 +90,7 @@ class ExchangeActivity : Activity() {
     private var asks = listOf<Pair<Double, Double>>()
     private var bids = listOf<Pair<Double, Double>>()
     private var failed = false
+    private var backup = false
     private lateinit var box: LinearLayout
     private lateinit var head: LinearLayout
     private lateinit var nav: LinearLayout
@@ -170,7 +171,7 @@ class ExchangeActivity : Activity() {
             c.gravity = Gravity.CENTER
             val color = if (n == tab) ink else grey
             c.addView(Glyph(this, icon, color), LinearLayout.LayoutParams(dp(24), dp(24)))
-            c.addView(text(t(key), 11f, color, n == tab))
+            c.addView(text(t(key), 11f, color, n == tab).apply { gravity = Gravity.CENTER })
             c.setOnClickListener { open(n) }
             nav.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -194,6 +195,7 @@ class ExchangeActivity : Activity() {
         }
         box.removeAllViews()
         if (failed) box.addView(text(t("error"), 13f, red))
+        if (backup) box.addView(text("CoinLore (USD) • Nobitex ✗ • VPN?", 12f, grey))
         when (tab) {
             0 -> { if (query.isEmpty()) header(); list() }
             1 -> list()
@@ -215,7 +217,7 @@ class ExchangeActivity : Activity() {
             frame.background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setStroke(dp(1), Color.parseColor("#E5E7EB")) }
             frame.addView(Icon(this, icon, ink), LinearLayout.LayoutParams(dp(26), dp(26)))
             c.addView(frame, LinearLayout.LayoutParams(dp(56), dp(56)))
-            c.addView(text(t(key), 11f, ink))
+            c.addView(text(t(key), 11f, ink).apply { gravity = Gravity.CENTER })
             c.setOnClickListener { run() }
             quick.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -317,7 +319,20 @@ class ExchangeActivity : Activity() {
                     Row(code, price, o.optString("dayChange").toDoubleOrNull() ?: 0.0, o.optString("volumeDst").toDoubleOrNull() ?: 0.0)
                 }
             }.getOrNull()
-            runOnUiThread { failed = fresh.isNullOrEmpty(); if (!fresh.isNullOrEmpty()) { rows = fresh; time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date()); Orders.process(this, prices()) }; fill() }
+            val other = if (!fresh.isNullOrEmpty()) null else runCatching {
+                val a = JSONObject(get("https://api.coinlore.net/api/tickers/?start=0&limit=100")).getJSONArray("data")
+                List(a.length()) { a.getJSONObject(it) }.mapNotNull { o ->
+                    val code = o.getString("symbol").lowercase()
+                    val price = o.optString("price_usd").toDoubleOrNull()
+                    if (code !in codes || price == null) null
+                    else Row(code, price, o.optString("percent_change_24h").toDoubleOrNull() ?: 0.0, o.optDouble("volume24", 0.0))
+                }.distinctBy { it.code }
+            }.getOrNull()
+            runOnUiThread {
+                backup = !other.isNullOrEmpty()
+                if (backup) { rows = other!!; time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date()) }
+            }
+            runOnUiThread { failed = fresh.isNullOrEmpty() && !backup; if (!fresh.isNullOrEmpty()) { rows = fresh; time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date()); Orders.process(this, prices()) }; fill() }
             if (onBook) runCatching {
                 val j = JSONObject(get("https://apiv2.nobitex.ir/v3/orderbook/${wanted.uppercase()}USDT"))
                 fun side(a: JSONArray) = List(a.length()) { a.getJSONArray(it).getString(0).toDouble() to a.getJSONArray(it).getString(1).toDouble() }
